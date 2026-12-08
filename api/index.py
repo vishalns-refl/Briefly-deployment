@@ -392,6 +392,49 @@ def log_api_usage(model: str, prompt_tokens: int, completion_tokens: int, purpos
     except Exception as e:
         print(f"Error logging API usage: {e}")
 
+def _uses_max_completion_tokens(model: str) -> bool:
+    """Return True for OpenAI model families that require max_completion_tokens instead of max_tokens."""
+    m = (model or "").lower()
+    return any(m.startswith(prefix) or f"/{prefix}" in m for prefix in ("gpt-5", "gpt-6", "o1", "o3", "o4"))
+
+def _post_primary_chat_completion(primary_url: str, primary_key: str, primary_model: str, messages: list, max_tokens: int, temperature: float):
+    """Send a chat completion request, adapting token/temperature parameters if the model rejects them."""
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {primary_key}"
+    }
+    token_param = "max_completion_tokens" if _uses_max_completion_tokens(primary_model) else "max_tokens"
+    data = {
+        'model': primary_model,
+        'messages': messages,
+        token_param: max_tokens,
+        'temperature': temperature
+    }
+    endpoint = f"{primary_url.rstrip('/')}/chat/completions"
+
+    for _ in range(3):
+        response = requests.post(endpoint, headers=headers, json=data, timeout=30)
+        if response.status_code != 400:
+            return response
+
+        err_text = response.text
+        updated = False
+        if "max_tokens" in err_text and "max_completion_tokens" in err_text and "max_tokens" in data:
+            data["max_completion_tokens"] = data.pop("max_tokens")
+            updated = True
+        elif "max_completion_tokens" in err_text and "max_completion_tokens" in data and "max_tokens" not in err_text:
+            data["max_tokens"] = data.pop("max_completion_tokens")
+            updated = True
+
+        if "temperature" in err_text and "temperature" in data:
+            data.pop("temperature")
+            updated = True
+
+        if not updated:
+            return response
+
+    return response
+
 def call_llm_with_fallback(messages: list, max_tokens: int, temperature: float, settings: dict, purpose: str = "summary") -> tuple[Optional[str], Optional[str]]:
     """
     Executes a chat completion call using the primary configured LLM (e.g. OpenAI).
@@ -413,21 +456,13 @@ def call_llm_with_fallback(messages: list, max_tokens: int, temperature: float, 
     # Attempt 1: Primary LLM Provider
     if primary_key:
         try:
-            headers = {
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {primary_key}"
-            }
-            data = {
-                'model': primary_model,
-                'messages': messages,
-                'max_tokens': max_tokens,
-                'temperature': temperature
-            }
-            response = requests.post(
-                f"{primary_url.rstrip('/')}/chat/completions",
-                headers=headers,
-                json=data,
-                timeout=30
+            response = _post_primary_chat_completion(
+                primary_url=primary_url,
+                primary_key=primary_key,
+                primary_model=primary_model,
+                messages=messages,
+                max_tokens=max_tokens,
+                temperature=temperature
             )
             if response.status_code == 200:
                 resp_data = response.json()
