@@ -50,7 +50,7 @@ max_text_length = 7000
 default = {
     'url': os.environ.get("OPENAI_API_BASE", "https://api.openai.com/v1"),
     'api_key': os.environ.get("OPENAI_API_KEY", ""),
-    'model': os.environ.get("FEEDSUMMARIZER_MODEL", "gpt-3.5-turbo"),
+    'model': os.environ.get("FEEDSUMMARIZER_MODEL", "gpt-4o-mini"),
     'openrouter_url': os.environ.get("OPENROUTER_API_BASE", "https://openrouter.ai/api/v1"),
     'openrouter_api_key': os.environ.get("OPENROUTER_API_KEY", ""),
     'openrouter_model': os.environ.get("OPENROUTER_MODEL", "google/gemini-2.5-flash"),
