@@ -1,8 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { fetchArticles, didYouKnowContent, deleteAllArticles } from '../../api';
+import { fetchArticles, didYouKnowContent, deleteAllArticles, tweakArticleSummary, saveArticleSummary } from '../../api';
 import { FaThList, FaThLarge, FaCopy, FaCheck } from 'react-icons/fa';
 import './HomePage.css';
+
+const TWEAK_MAX_CHARS = 160;
+const TWEAK_PRESETS = [
+  'Make this a little longer',
+  'Make it a bit shorter',
+  'Make it into 2 sentences',
+  'Simplify for non-tech',
+];
 
 const HomePage = () => {
   const [articles, setArticles] = useState([]);
@@ -19,6 +27,16 @@ const HomePage = () => {
   const [pinnedIds, setPinnedIds] = useState([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [copiedShortlist, setCopiedShortlist] = useState(false);
+
+  // Tweak Summary Modal States
+  const [tweakArticle, setTweakArticle] = useState(null);
+  const [tweakPrompt, setTweakPrompt] = useState('');
+  const [tweakedSummary, setTweakedSummary] = useState('');
+  const [tweakedSig, setTweakedSig] = useState(null);
+  const [tweakLoading, setTweakLoading] = useState(false);
+  const [tweakSaving, setTweakSaving] = useState(false);
+  const [tweakError, setTweakError] = useState(null);
+  const [tweakCopied, setTweakCopied] = useState(false);
 
   const handleCopy = (article, idx) => {
     const textToCopy = `${article.title}\n${article.summary || 'No summary available.'}\nSource: ${article.url || article.link}`;
@@ -142,6 +160,96 @@ const HomePage = () => {
     }
   };
 
+  const openTweakModal = (article) => {
+    setTweakArticle(article);
+    setTweakedSummary(article.summary || '');
+    setTweakedSig(null);
+    setTweakPrompt('');
+    setTweakError(null);
+    setTweakCopied(false);
+  };
+
+  const closeTweakModal = () => {
+    if (tweakLoading || tweakSaving) return;
+    setTweakArticle(null);
+    setTweakPrompt('');
+    setTweakedSummary('');
+    setTweakedSig(null);
+    setTweakError(null);
+  };
+
+  const submitTweak = async (instructionText) => {
+    if (!tweakArticle || tweakLoading) return;
+    const trimmed = instructionText.trim().slice(0, TWEAK_MAX_CHARS);
+    if (!trimmed) {
+      setTweakError('Please enter a prompt to tweak the summary.');
+      return;
+    }
+
+    setTweakLoading(true);
+    setTweakError(null);
+    try {
+      const { data } = await tweakArticleSummary(
+        tweakArticle.id,
+        trimmed,
+        tweakedSig ? tweakedSummary : null,
+        tweakedSig
+      );
+      setTweakedSummary(data.summary);
+      setTweakedSig(data.summary_sig);
+    } catch (err) {
+      setTweakError(err.response?.data?.detail || 'Failed to tweak summary.');
+    } finally {
+      setTweakLoading(false);
+    }
+  };
+
+  const handleTweakFormSubmit = (e) => {
+    e.preventDefault();
+    submitTweak(tweakPrompt);
+  };
+
+  const handlePresetTweak = (preset) => {
+    setTweakPrompt(preset);
+    submitTweak(preset);
+  };
+
+  const handleResetTweak = () => {
+    if (!tweakArticle) return;
+    setTweakedSummary(tweakArticle.summary || '');
+    setTweakedSig(null);
+    setTweakError(null);
+  };
+
+  const handleCopyTweaked = () => {
+    if (!tweakedSummary) return;
+    navigator.clipboard.writeText(tweakedSummary)
+      .then(() => {
+        setTweakCopied(true);
+        setTimeout(() => setTweakCopied(false), 2000);
+      })
+      .catch(err => console.error('Failed to copy tweaked summary', err));
+  };
+
+  const handleSaveTweakedSummary = async () => {
+    if (!tweakArticle || !tweakedSig || tweakSaving) return;
+    setTweakSaving(true);
+    setTweakError(null);
+    try {
+      const { data } = await saveArticleSummary(tweakArticle.id, tweakedSummary, tweakedSig);
+      setArticles(prev =>
+        prev.map(a => (a.id === tweakArticle.id ? { ...a, summary: data.summary } : a))
+      );
+      setTweakArticle(null);
+      setTweakedSig(null);
+      setTweakPrompt('');
+    } catch (err) {
+      setTweakError(err.response?.data?.detail || 'Failed to save summary.');
+    } finally {
+      setTweakSaving(false);
+    }
+  };
+
   return (
     <div className="container page-wrapper">
       <section className="toolbar" style={{ justifyContent: 'space-between' }}>
@@ -252,17 +360,27 @@ const HomePage = () => {
                       <a href={article.url || article.link} target="_blank" rel="noreferrer">
                         Read More
                       </a>
-                      <button
-                        className="did-you-know"
-                        onClick={() => handleContent(article.url || article.link, idx)}
-                        disabled={loadingId === idx} 
-                      >
-                        {loadingId === idx ? (
-                          <span className="spinner-border spinner-border-sm text-info" role="status" />
-                        ) : (
-                          '💡 L&D Relevance'
-                        )}
-                      </button>                
+                      <div className="actions-buttons">
+                        <button
+                          className="btn-tweak-summary"
+                          onClick={() => openTweakModal(article)}
+                          disabled={!article.summary}
+                          title="Prompt AI to tweak this summary"
+                        >
+                          ✏️ Tweak
+                        </button>
+                        <button
+                          className="did-you-know"
+                          onClick={() => handleContent(article.url || article.link, idx)}
+                          disabled={loadingId === idx} 
+                        >
+                          {loadingId === idx ? (
+                            <span className="spinner-border spinner-border-sm text-info" role="status" />
+                          ) : (
+                            '💡 L&D Relevance'
+                          )}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -325,7 +443,7 @@ const HomePage = () => {
           <div className="modal-dialog modal-dialog-centered">
             <div className="modal-content modal-content-glass">
               <div className="modal-header">
-                <h5 className="modal-title">💡 L&D Relevance Evaluation</h5>
+                <h5 className="modal-title">💡 L&amp;D Relevance Evaluation</h5>
                 <button type="button" className="btn-close" onClick={() => setShowModal(false)}></button>
               </div>
               <div className="modal-body">
@@ -333,6 +451,124 @@ const HomePage = () => {
               </div>
               <div className="modal-footer">
                 <button className="btn btn-secondary btn-secondary-outline" style={{ border: '1px solid rgba(255,255,255,0.1)' }} onClick={() => setShowModal(false)}>Close</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tweakArticle && (
+        <div className="modal fade show" style={{ display: 'block', background: 'rgba(3,7,18,0.82)' }}>
+          <div className="modal-dialog modal-dialog-centered modal-lg">
+            <div className="modal-content modal-content-glass">
+              <div className="modal-header">
+                <div>
+                  <h5 className="modal-title">✨ Tweak Summary</h5>
+                  <div className="tweak-article-title">{tweakArticle.title}</div>
+                </div>
+                <button type="button" className="btn-close" onClick={closeTweakModal} disabled={tweakLoading || tweakSaving}></button>
+              </div>
+              <div className="modal-body">
+                <div className="tweak-preview-header">
+                  <span className="tweak-preview-label">
+                    {tweakedSig ? 'Updated Summary Preview' : 'Current Summary'}
+                  </span>
+                  <div className="tweak-preview-actions">
+                    {tweakedSig && (
+                      <button
+                        type="button"
+                        className="btn-tweak-inline"
+                        onClick={handleResetTweak}
+                        disabled={tweakLoading || tweakSaving}
+                      >
+                        ↩️ Reset
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-tweak-inline"
+                      onClick={handleCopyTweaked}
+                      disabled={!tweakedSummary}
+                    >
+                      {tweakCopied ? '✅ Copied' : '📋 Copy'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className={`tweak-summary-preview ${tweakedSig ? 'is-tweaked' : ''}`}>
+                  {tweakedSummary || 'No summary available.'}
+                </div>
+
+                <div className="tweak-presets-label">Quick tweaks</div>
+                <div className="tweak-presets">
+                  {TWEAK_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className="tweak-preset-chip"
+                      onClick={() => handlePresetTweak(preset)}
+                      disabled={tweakLoading || tweakSaving}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+
+                <form onSubmit={handleTweakFormSubmit} className="tweak-form">
+                  <div className="tweak-input-row">
+                    <input
+                      type="text"
+                      className="tweak-input"
+                      value={tweakPrompt}
+                      onChange={(e) => setTweakPrompt(e.target.value.slice(0, TWEAK_MAX_CHARS))}
+                      maxLength={TWEAK_MAX_CHARS}
+                      placeholder='e.g. "Make it into 2 sentences" or "Make it a bit shorter"'
+                      disabled={tweakLoading || tweakSaving}
+                    />
+                    <button
+                      type="submit"
+                      className="btn-tweak-submit"
+                      disabled={tweakLoading || tweakSaving || !tweakPrompt.trim()}
+                    >
+                      {tweakLoading ? (
+                        <span className="spinner-border spinner-border-sm" role="status" />
+                      ) : (
+                        '✨ Tweak'
+                      )}
+                    </button>
+                  </div>
+                  <div className="tweak-input-meta">
+                    <span>Only summary length, tone, and clarity tweaks are allowed.</span>
+                    <span className="tweak-char-counter">{tweakPrompt.length}/{TWEAK_MAX_CHARS}</span>
+                  </div>
+                </form>
+
+                {tweakError && (
+                  <div className="tweak-error-banner" role="alert">
+                    ⚠️ {tweakError}
+                  </div>
+                )}
+              </div>
+              <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-secondary-outline"
+                  style={{ border: '1px solid rgba(255,255,255,0.1)' }}
+                  onClick={closeTweakModal}
+                  disabled={tweakLoading || tweakSaving}
+                >
+                  Close
+                </button>
+                {tweakedSig && (
+                  <button
+                    type="button"
+                    className="btn-tweak-save"
+                    onClick={handleSaveTweakedSummary}
+                    disabled={tweakLoading || tweakSaving}
+                  >
+                    {tweakSaving ? 'Saving...' : '💾 Apply & Save'}
+                  </button>
+                )}
               </div>
             </div>
           </div>

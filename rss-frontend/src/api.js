@@ -32,5 +32,12 @@ export const deleteAllArticles = () => API.delete('/articles');
 export const fetchUsageMetrics = () => API.get('/usage-metrics');
 export const fetchArticlesCount = () => API.get('/articles/count');
 export const generateNewsletter = (articleIds, customGuidelines) => API.post('/generate-newsletter', { article_ids: articleIds, custom_guidelines: customGuidelines });
+export const tweakArticleSummary = (id, instruction, currentSummary = null, summarySig = null) =>
+  API.post(`/article/${id}/tweak-summary`, {
+    instruction,
+    ...(currentSummary && summarySig ? { current_summary: currentSummary, summary_sig: summarySig } : {}),
+  });
+export const saveArticleSummary = (id, summary, summarySig) =>
+  API.put(`/article/${id}/summary`, { summary, summary_sig: summarySig });
 
 

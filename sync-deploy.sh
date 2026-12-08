@@ -16,6 +16,23 @@ if [ "$CURRENT_BRANCH" != "v2-refactor" ]; then
     fi
 fi
 
+echo "🔍 Checking for uncommitted changes in tracked files..."
+if ! git diff --quiet || ! git diff --cached --quiet; then
+    echo "⚠️ Warning: You have uncommitted changes in tracked files:"
+    git status -s -uno
+    read -p "Do you want to stage and commit these tracked changes before deploying? (y/n) " -n 1 -r
+    echo
+    if [[ $REPLY =~ ^[Yy]$ ]]; then
+        read -r -p "Commit message (leave empty for 'Sync deployment updates'): " COMMIT_MSG
+        COMMIT_MSG=${COMMIT_MSG:-"Sync deployment updates"}
+        git add -u
+        git commit -m "$COMMIT_MSG"
+    else
+        echo "❌ Aborting. Please commit or stash your changes first."
+        exit 1
+    fi
+fi
+
 echo "🚀 Pushing local changes to remote 'v2-refactor'..."
 git push origin v2-refactor
 
